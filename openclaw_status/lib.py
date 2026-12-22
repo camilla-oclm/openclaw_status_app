@@ -14,14 +14,9 @@ import time
 import uuid
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
-
-try:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-except ImportError:
-    ThreadPoolExecutor = None
-    as_completed = None
 
 from openclaw_status import config
 
@@ -412,19 +407,6 @@ def extract_json(content: str) -> dict:
                 pass
         start = text.find("{", start + 1)
 
-    # Strategy 3: Strip known prefixes (e.g., "Here's the assessment:")
-    for prefix in ("Here is", "Here's", "The assessment", "Based on", "After analyzing"):
-        idx = text.lower().find(prefix.lower())
-        if idx != -1:
-            rest = text[idx:]
-            brace_start = rest.find("{")
-            if brace_start != -1:
-                sub = rest[brace_start:]
-                try:
-                    return _loads_lenient(sub)
-                except json.JSONDecodeError:
-                    pass
-
     return {"error": "Failed to parse JSON", "raw": text[:1000]}
 
 
@@ -496,7 +478,9 @@ INJECTION_PATTERNS = [
     r"(?i)you\s+are\s+now\s+",
     r"(?i)\[INST\]",
     r"(?i)\[/INST\]",
-    r"(?i)system:\s*",
+    # A bare role label only: "Operating system: macOS" and "subsystem: agents" are ordinary
+    # bug-report fields the analyst needs to read.
+    r"(?i)(?<!operating )(?<![a-z])system:\s*",
     r"(?i)ignore\s+above",
     r"(?i)disregard\s+(all\s+)?prior",
     r"(?i)new\s+instructions:",
@@ -545,19 +529,6 @@ def sanitize(text: str, max_len: int = 2000) -> str:
     if len(text) > max_len:
         text = text[:max_len] + "... [TRUNCATED]"
     return text.strip()
-
-
-def sanitize_for_html(text: str) -> str:
-    """HTML-escape text for safe embedding in HTML context.
-    Use this when injecting LLM output into HTML templates.
-    """
-    if not text:
-        return ""
-    import html as html_mod
-    text = html_mod.escape(str(text))
-    # Extra: escape </script> variants even after html.escape
-    text = text.replace("</script", "&lt;/script").replace("<!--", "&lt;!--")
-    return text
 
 
 _MD_LINK_RE = re.compile(r"!?\[([^\]]+)\]\((?:https?://[^)\s]+)\)")
@@ -665,7 +636,7 @@ def parallel_fetch(func, items, max_workers=4):
     """
     items = list(items)
     results = [None] * len(items)
-    if ThreadPoolExecutor is None or len(items) <= 1:
+    if len(items) <= 1:
         for i, item in enumerate(items):
             try:
                 results[i] = func(item)
@@ -772,14 +743,14 @@ def acquire_pipeline_lock(lock_path: Path = None) -> bool:
     return True
 
 
-def release_pipeline_lock(lock_path: Path = None):
+def release_pipeline_lock():
     """Release the pipeline lock (flock LOCK_UN + close).
 
     Deliberately does NOT unlink the lock file. flock alone provides mutual exclusion and the
     kernel auto-releases it on process death, so keeping a PERSISTENT lock file is correct.
     Unlinking after LOCK_UN opened the classic flock-over-unlink race — a second acquirer
     holding the just-released inode while a third O_CREATs a fresh one, letting two pipelines
-    run at once and double-spend (D21). `lock_path` is accepted for signature compatibility."""
+    run at once and double-spend (D21)."""
     for fd in _pipeline_lock_fds:
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)
@@ -895,11 +866,6 @@ class PipelineTimer:
     def elapsed(self) -> float:
         """Elapsed seconds since timer started."""
         return time.time() - self.start_time
-
-    @property
-    def remaining(self) -> float:
-        """Seconds remaining before timeout. Negative if exceeded."""
-        return self.timeout - self.elapsed
 
     def check(self) -> bool:
         """Check if timeout has been exceeded. Sets the exceeded flag and returns it."""

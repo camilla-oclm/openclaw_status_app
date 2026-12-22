@@ -17,7 +17,7 @@ flagged "fixed in next pre-release" — the page surfaces that as a staged-fix s
 while the verdict still treats the shipped release as carrying the issue.
 """
 
-from openclaw_status import config, github
+from openclaw_status import config, github, verdict
 from openclaw_status.lib import load_json_or, now_iso, save_json
 
 
@@ -153,7 +153,7 @@ def _drop_features(entry: dict) -> None:
 
 
 def merge_version_issues(version: str, scouted: list, now: str | None = None,
-                         release_date: str = "") -> list:
+                         release_date: str = "", superseded: bool = False) -> list:
     """Upsert the version-relevant scouted issues into the ledger for `version` and
     return the accumulated, ranked list (the new source of truth for known issues).
 
@@ -161,6 +161,11 @@ def merge_version_issues(version: str, scouted: list, now: str | None = None,
     released version doesn't lose issues just because a later, noisier search didn't
     return them in its top-N. Their label-derived fields are still refreshed each run
     (see `_rederive_stored`) so stale severities/categories can't linger.
+
+    `superseded` marks a refresh of an older release (collector._refresh_settled_versions).
+    It leaves the entry's last_seen alone, which orders the pruning and must keep meaning
+    "last time this was the assessed release", and the cap keeps widespread issues first:
+    closing one takes 25 points off its weight, but the older release still carries it.
     """
     if not version:
         return scouted
@@ -200,7 +205,7 @@ def merge_version_issues(version: str, scouted: list, now: str | None = None,
         else:
             closures.pop(key, None)   # reopened — no longer a closure
 
-    entry["last_seen"] = now
+    entry["refreshed_at" if superseded else "last_seen"] = now
     _rederive_stored(store, release_date, version)   # self-correct the whole accumulated set
     for stored in ledger.values():   # every version: the best-version pointer reads the older ones
         _drop_features(stored)
@@ -208,6 +213,8 @@ def merge_version_issues(version: str, scouted: list, now: str | None = None,
     # Cap per version (keep the highest-ranked) so the ledger / prompt can't grow without
     # bound, then prune to the most-recently-seen versions.
     items = sorted(store.values(), key=github.rank_key)
+    if superseded:
+        items.sort(key=lambda i: not verdict.is_widespread(i))   # stable: rank order within each group
     if len(items) > config.LEDGER_MAX_ISSUES_PER_VERSION:
         items = items[: config.LEDGER_MAX_ISSUES_PER_VERSION]
         entry["issues"] = {str(i["number"]): i for i in items}

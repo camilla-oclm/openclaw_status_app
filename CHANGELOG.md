@@ -7,6 +7,38 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 
 ## [Unreleased]
 
+### Fixed
+- **"Best version to run today" rests on current evidence.** Only the latest release's issues
+  were refreshed, so with near-daily releases an older version's evidence stopped about a day
+  after it shipped, and "7 days in the field with no widespread breaker" described that first
+  day. Each run now re-fetches the candidate's stored issues and searches for new reports
+  naming it (about 10 s, no model calls), moving to the next older release if it no longer
+  qualifies. A bug fixed in a later release still counts against the older one.
+- **A new release is assessed at the next hourly check.** The pause meant for retrying a failed
+  run also held back releases that came out within 6 h of the previous version's last run, by
+  up to 5 h.
+- **A validator reply that never says whether it agrees counts as a failed review.** It used to
+  be published as "second model agreed"; now the fallback reviewer takes over. Odd field types
+  in a reply no longer stop the run.
+- **Archived pages get their fonts back,** and their JSON, llms.txt and past-verdict links work
+  (they pointed inside `/archive/`). Applies to pages archived from now on.
+- **"Catching up?" goes by version, not date,** so a maintenance release such as 2026.11.34 is
+  no longer listed as newer than 2026.12.16.
+- **The RSS feed announces a version once per answer,** not again on every re-assessment. Feed
+  readers will show the current items as new one last time.
+- "Operating system: macOS" in a bug report reaches the analyst intact; the prompt-injection
+  filter used to cut "system:" out of it.
+- A failed run no longer appears in `run-log.json` with the previous run's cost and verdict.
+- The sitemap leaves out the current version's snapshot, which names the homepage as its
+  canonical address. The footer no longer says "community chatter": the page reads reactions
+  and comments on GitHub issues, nothing else.
+
+### Removed
+- Unused code: `github.has_token`, `github.version_relevant`, `lib.sanitize_for_html`,
+  `PipelineTimer.remaining`, `SourceStatus.has_failures`, `config.REPO_PATH`, the old
+  `var DATA` page contract, a JSON-parsing fallback the main parser already covers, two page
+  helpers and seven CSS variables.
+
 ### Changed
 - **`deploy/provision.sh` can set the site up on a box that serves other sites.** The site's
   Caddy settings now go in their own file, `/etc/caddy/sites/<domain>.caddy`, and the main

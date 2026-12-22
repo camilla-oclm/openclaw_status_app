@@ -27,11 +27,13 @@ def test_notify_failure_is_best_effort_when_webhook_unset(monkeypatch):
 def test_populate_run_log_fills_from_outputs(tmp_path, monkeypatch):
     raw = tmp_path / "raw-data.json"
     raw.write_text(json.dumps({
+        "collected_at": "2099-01-01T00:00:00+00:00",
         "source_status": {"npm": {"status": "ok"}},
         "pipeline_aborted": False,
     }))
     assess = tmp_path / "assessment.json"
     assess.write_text(json.dumps({
+        "assessed_at": "2099-01-01T00:00:00+00:00",
         "primary_model": "deepseek/deepseek-v4-pro",
         "usage": {"cost_usd": 0.0231},
         "assessment": {"recommendation": "⏸️"},
@@ -48,6 +50,22 @@ def test_populate_run_log_fills_from_outputs(tmp_path, monkeypatch):
     assert rl.model_used == "deepseek/deepseek-v4-pro"
     assert rl.source_status == {"npm": {"status": "ok"}}
     assert rl.pipeline_aborted is False
+
+
+def test_populate_run_log_ignores_a_previous_runs_outputs(tmp_path, monkeypatch):
+    # A run that dies before writing leaves the last run's files behind: its row must stay
+    # blank, not repeat that run's cost and verdict.
+    raw, assess = tmp_path / "raw-data.json", tmp_path / "assessment.json"
+    raw.write_text(json.dumps({"collected_at": "2026-01-01T00:00:00+00:00",
+                               "source_status": {"npm": {"status": "ok"}}}))
+    assess.write_text(json.dumps({"assessed_at": "2026-01-01T00:00:00+00:00",
+                                  "usage": {"cost_usd": 0.02},
+                                  "assessment": {"recommendation": "⏸️"}}))
+    monkeypatch.setattr(config, "RAW_DATA_FILE", raw)
+    monkeypatch.setattr(config, "ASSESSMENT_FILE", assess)
+    rl = RunLog(trigger_type="scheduled")
+    cli._populate_run_log(rl)
+    assert rl.cost_usd == 0 and rl.recommendation == "" and rl.source_status == {}
 
 
 def test_populate_run_log_survives_missing_files(tmp_path, monkeypatch):
@@ -141,13 +159,12 @@ def test_cmd_assess_invokes_pipeline_and_exits_on_failure(monkeypatch):
         cli.cmd_assess(types.SimpleNamespace(single=False))
 
 
-def test_cmd_render_assessment_passes_output_path(monkeypatch):
+def test_cmd_render_assessment_renders_the_page(monkeypatch):
     from openclaw_status import render
-    got = {}
-    monkeypatch.setattr(render, "render_assessment_page",
-                        lambda output_path=None: got.update(out=output_path))
-    cli.cmd_render_assessment(types.SimpleNamespace(output="/tmp/x.html"))
-    assert got["out"] == "/tmp/x.html"
+    called = []
+    monkeypatch.setattr(render, "render_assessment_page", lambda: called.append(True))
+    cli.cmd_render_assessment(types.SimpleNamespace())
+    assert called == [True]
 
 
 def test_main_dispatches_each_command_to_its_handler(monkeypatch):

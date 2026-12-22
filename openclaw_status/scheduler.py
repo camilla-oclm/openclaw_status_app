@@ -50,13 +50,14 @@ def should_run(now: datetime, release_published: datetime | None, release_versio
     # (This also resets the effective age to ~0, so we drop back to the fast tier.)
     # Backoff (D12): if assess persistently FAILS, assessment.json never advances, so
     # last_assessed_version stays behind and this branch would re-fire EVERY hourly tick and
-    # re-spend / storm OnFailure alerts. Re-fire only once NEW_RELEASE_RETRY_H has elapsed since
-    # the last run; otherwise fall through to the (fresh-tier) cadence path. A genuinely new
-    # release is normally detected after a cadence gap ≫ this window, so first detection stays
-    # prompt — only rapid re-attempts of a failing version are throttled.
+    # re-spend / storm OnFailure alerts. So once a run has started since the release came out,
+    # re-fire only after NEW_RELEASE_RETRY_H; until then fall through to the (fresh-tier)
+    # cadence path. A last run from BEFORE the release was about the previous version, so the
+    # first look goes ahead at once (with near-daily releases it used to wait up to 5 h).
     if release_version and release_version != last_assessed_version:
         since_h = (now - last_run).total_seconds() / 3600
-        if since_h >= config.NEW_RELEASE_RETRY_H:
+        first_look = release_published is not None and last_run < release_published
+        if first_look or since_h >= config.NEW_RELEASE_RETRY_H:
             return True, (f"new release {release_version} "
                           f"(last assessed: {last_assessed_version or 'none'}; {since_h:.1f}h since last run)")
 

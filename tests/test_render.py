@@ -252,14 +252,6 @@ def test_inject_escapes_all_lt_blocks_comment_script_breakout():
     assert _parse_injected_json(out)["thesis"] == payload   # round-trips through JSON.parse / json.loads
 
 
-def test_inject_legacy_var_data_contract():
-    tpl = "<script>var DATA = {};\nrender();</script>"
-    out = render._inject_data(tpl, {"version": "9.9.9"})
-    assert '"version": "9.9.9"' in out
-    assert "var DATA = {" in out
-    assert "render();" in out  # surrounding code preserved
-
-
 def test_inject_no_marker_returns_unchanged():
     tpl = "<html><body>no data slot here</body></html>"
     assert render._inject_data(tpl, {"version": "1.0"}) == tpl
@@ -909,6 +901,18 @@ def test_write_feed_emits_rss(tmp_path, monkeypatch):
     assert (tmp_path / "feed.xml").stat().st_mode & 0o004   # world-readable for Caddy
 
 
+def test_feed_item_id_changes_only_with_the_answer(tmp_path, monkeypatch):
+    import re
+    monkeypatch.setattr(config, "SITE_URL", "https://example.test")
+    def guid(rec, at):
+        render._write_feed({"version": "2.0", "version_history": [
+            {"version": "2.0", "recommendation": rec, "assessed_at": at}]}, str(tmp_path / "index.html"))
+        return re.search(r"<guid[^>]*>(.*?)</guid>", (tmp_path / "feed.xml").read_text()).group(1)
+    first = guid("⚠️", "2026-06-14T00:00:00+00:00")
+    assert guid("⚠️", "2026-06-14T08:00:00+00:00") == first == "v2.0-update-with-care"   # same answer
+    assert guid("⏸️", "2026-06-14T16:00:00+00:00") == "v2.0-skip-this-version"           # a new one
+
+
 def test_feed_links_are_individually_addressable(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SITE_URL", "https://example.test")
     out = tmp_path / "index.html"
@@ -1031,6 +1035,21 @@ def test_archive_self_canonicalizes_past_versions(tmp_path, monkeypatch):
     assert '<link rel="canonical" href="https://example.test/">' in arch2
 
 
+def test_archived_snapshot_reaches_the_sites_own_files(tmp_path, monkeypatch):
+    # The real template, one folder down: every relative file link must climb out of archive/,
+    # or the snapshot loses its fonts and its JSON / llms.txt links 404.
+    import re
+    monkeypatch.setattr(config, "ARCHIVE_DIR", tmp_path / "archive")
+    out = tmp_path / "index.html"
+    out.write_text(render._inject_data(config.TEMPLATE_FILE.read_text(encoding="utf-8"),
+                                       {"version": "1.9", "headline": 'see href="latest.json"'}))
+    render._backup_existing(str(out), new_version="2.0")
+    snap = (tmp_path / "archive" / "1.9.html").read_text(encoding="utf-8")
+    assert 'href="../fonts/' in snap and "url(../fonts/" in snap and 'href="../latest.json"' in snap
+    assert not re.search(r'(?:href="|url\()(?:fonts/|latest\.json|llms)', snap)
+    assert _parse_injected_json(snap)["headline"] == 'see href="latest.json"'   # data untouched
+
+
 def test_timeline_from_history_maps_fields():
     h = {"version": "2.0", "assessed_at": "2026-06-14T00:00:00+00:00", "recommendation": "⏸️",
          "confidence": "high", "issues": 10, "regressions": 7, "high": 6, "cost_usd": 0.05}
@@ -1045,10 +1064,11 @@ def test_write_sitemap_and_robots(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SITE_URL", "https://example.test")
     out = tmp_path / "index.html"
     render._write_sitemap({"assessed_at": "2026-06-14T00:00:00+00:00",
-                           "archived_versions": ["2.0", "1.9"]}, str(out))
+                           "version": "2.1", "archived_versions": ["2.1", "2.0", "1.9"]}, str(out))
     sm = (tmp_path / "sitemap.xml").read_text()
     assert "<loc>https://example.test/</loc>" in sm
     assert "archive/2.0.html" in sm and "archive/1.9.html" in sm
+    assert "archive/2.1.html" not in sm        # the current version IS the homepage
     assert (tmp_path / "sitemap.xml").stat().st_mode & 0o004
     render._write_robots(str(out))
     assert "Sitemap: https://example.test/sitemap.xml" in (tmp_path / "robots.txt").read_text()

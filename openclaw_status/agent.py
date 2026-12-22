@@ -939,6 +939,26 @@ def _compact_validator_review(review: dict) -> dict | None:
     }
 
 
+def _check_review(review) -> dict:
+    """The validator's reply in the shape the pipeline reads, or {"error": …} when it isn't a
+    review. A reply that never says whether it agrees counts as no review: reading it as
+    agreement would publish "second model agreed" when it said no such thing."""
+    if not isinstance(review, dict):
+        return {"error": f"reply is a JSON {type(review).__name__}, not an object"}
+    if "error" in review:
+        return review
+    agrees = review.get("agrees")
+    if isinstance(agrees, str):
+        agrees = {"true": True, "false": False}.get(agrees.strip().lower())
+    if not isinstance(agrees, bool):
+        return {"error": 'reply has no true/false "agrees"'}
+    out = {**review, "agrees": agrees, "critique": str(review.get("critique") or "")}
+    for key in ("miscategorized_issues", "missed_issues", "logical_errors", "overruled_claims"):
+        value = review.get(key) or []
+        out[key] = value if isinstance(value, list) else [value]
+    return out
+
+
 def _step_validator(context: str, primary_assessment: dict, deadline: float | None = None) -> dict:
     """Step 2: an independent validator (config.VALIDATOR_MODEL — a different
     provider from the analyst) reviews the primary's work. A seat whose call fails or whose
@@ -976,19 +996,22 @@ def _step_validator(context: str, primary_assessment: dict, deadline: float | No
             provider=seat.get("provider"),
         )
         attempts.append({"model": seat["model"], "usage": result.get("usage") or {}})
+        if result["success"]:
+            result["parsed"] = _check_review(result["parsed"])
         if result["success"] and "error" not in result["parsed"]:
             if n:
                 print(f"   ✓ Fallback validator {seat['model']} reviewed")
             break
         if result["success"]:
-            print(f"   ⚠️ Validator returned unparseable JSON ({seat['model']})")
+            print(f"   ⚠️ Validator reply unusable ({seat['model']}): "
+                  f"{str(result['parsed']['error'])[:160]}")
         else:
             print(f"   ❌ Validator failed: {result['error'][:200]}")
 
     if result["success"]:
         review = result["parsed"]
         if "error" in review:
-            # The last seat returned unparseable output too — FAIL HARD
+            # The last seat's reply was unusable too — FAIL HARD
             print("   Marking as UNREVIEWED — primary result will be used but flagged")
             review = {
                 "agrees": True,
@@ -1002,13 +1025,13 @@ def _step_validator(context: str, primary_assessment: dict, deadline: float | No
         if miscat:   # surfaced even when the model still "agrees" — material ones force a refine
             print(f"   Mis-categorized: {', '.join(str(m) for m in miscat[:3])}")
         if not agrees:
-            print(f"   Critique: {review.get('critique', '')[:200]}")
-            missed = review.get("missed_issues", [])
-            errors_list = review.get("logical_errors", [])
+            print(f"   Critique: {review['critique'][:200]}")
+            missed = review["missed_issues"]
+            errors_list = review["logical_errors"]
             if missed:
                 print(f"   Missed: {', '.join(str(m) for m in missed[:3])}")
             if errors_list:
-                print(f"   Errors: {', '.join(errors_list[:3])}")
+                print(f"   Errors: {', '.join(str(e) for e in errors_list[:3])}")
         result["parsed"] = review
     else:
         # The last seat's API call failed too — FAIL HARD, don't silently agree
@@ -1299,7 +1322,7 @@ def run_assessment_pipeline(raw: dict = None, single_call: bool = False) -> dict
     context = build_context(raw, prev_verdict)
 
     print(f"\n{'='*60}")
-    print(f"OpenClaw Status — LLM Assessment Pipeline")
+    print("OpenClaw Status — LLM Assessment Pipeline")
     print(f"Primary: {config.PRIMARY_MODEL} (reasoning: high)")
     if not single_call:
         v_fallbacks = ", ".join(fb["model"] for fb in config.VALIDATOR_FALLBACK_MODELS)

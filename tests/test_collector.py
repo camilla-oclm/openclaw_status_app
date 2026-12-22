@@ -1,7 +1,6 @@
 """Tests for openclaw_status.collector — SourceStatus and status threading."""
 import json
 
-import pytest
 
 from openclaw_status import collector, config
 from openclaw_status.collector import SourceStatus
@@ -14,20 +13,6 @@ def test_source_status_record_and_results():
     s.record("npm", "ok", "2026.6.1", 0.5)
     assert s.results["npm"]["status"] == "ok"
     assert s.results["npm"]["detail"] == "2026.6.1"
-
-
-def test_source_status_has_failures():
-    s = SourceStatus()
-    s.record("npm", "ok")
-    s.record("github", "failed", "timeout")
-    assert s.has_failures() is True
-
-
-def test_source_status_no_failures():
-    s = SourceStatus()
-    s.record("npm", "ok")
-    s.record("reddit", "empty")
-    assert s.has_failures() is False
 
 
 def test_source_status_summary_has_icons():
@@ -415,3 +400,62 @@ def test_fold_hotfix_chain_noop_for_plain_release():
     assert collector._fold_hotfix_chain(release, [release]) == []
     assert "hotfix_chain" not in release
     assert [f["title"] for f in release["changes"]["fixes"]] == []   # untouched
+
+
+# ── _refresh_settled_versions (evidence behind "best version to run today") ──
+
+NOW = "2026-07-24T00:00:00+00:00"
+LATER = float("inf")
+RELEASES = [{"tag": "v2026.7.4", "published_at": "2026-07-23T00:00:00Z"},                       # latest
+            {"tag": "v2026.7.3", "published_at": "2026-07-20T00:00:00Z"},                       # too young
+            {"tag": "v2026.7.2", "published_at": "2026-07-14T00:00:00Z"},                       # rated skip
+            {"tag": "v2026.7.2-beta.1", "published_at": "2026-07-13T12:00:00Z", "prerelease": True},
+            {"tag": "v2026.7.1", "published_at": "2026-07-13T00:00:00Z"},
+            {"tag": "v2026.7.0", "published_at": "2026-07-10T00:00:00Z"},
+            {"tag": "v2026.6.9", "published_at": "2026-07-01T00:00:00Z"}]
+
+
+def _seed_versions(tmp_path, monkeypatch):
+    versions = [r["tag"][1:] for r in RELEASES if not r.get("prerelease")]
+    for v in versions:
+        _seed_ledger(tmp_path, monkeypatch, v, [1])
+    monkeypatch.setattr(config, "HISTORY_FILE", tmp_path / "history.json")
+    config.HISTORY_FILE.write_text(json.dumps(
+        [{"version": v, "recommendation": "⏸️" if v == "2026.7.2" else "⚠️"} for v in versions]))
+    monkeypatch.setattr(collector.github, "fetch_issues_by_number",
+                        lambda nums, **k: [_refresh_node(n) for n in nums])
+
+
+def test_best_version_candidates_get_fresh_evidence(tmp_path, monkeypatch):
+    from openclaw_status import ledger
+    _seed_versions(tmp_path, monkeypatch)
+    asked = []
+
+    def search(version, published):
+        asked.append(version)
+        if version != "2026.7.1":
+            return []
+        # A megathread filed after 7.1's day as the latest, and already fixed in a later release.
+        node = {**_refresh_node(9, title="Gateway down on 2026.7.1", state="CLOSED"),
+                "stateReason": "COMPLETED", "thumbsUp": {"totalCount": 30}}
+        return [collector.github.normalize_node(node, published, version)]
+    monkeypatch.setattr(collector.github, "search_version_issues", search)
+    # 7.1 no longer qualifies, so the walk goes on to 7.0 and stops there: 6.9 is never read.
+    assert collector._refresh_settled_versions("2026.7.4", RELEASES, NOW, LATER) == ["2026.7.1", "2026.7.0"]
+    assert asked == ["2026.7.1", "2026.7.0"]
+    held = ledger.load_ledger()
+    assert set(held["2026.7.1"]["issues"]) == {"1", "9"} and set(held["2026.7.3"]["issues"]) == {"1"}
+
+
+def test_best_version_refresh_never_costs_the_run(tmp_path, monkeypatch):
+    from openclaw_status import ledger
+    _seed_versions(tmp_path, monkeypatch)
+    before = ledger.load_ledger()
+
+    def boom(v, d):
+        raise RuntimeError("unexpected shape")
+    for search in (lambda v, d: None, boom):                                   # API down · a surprise
+        monkeypatch.setattr(collector.github, "search_version_issues", search)
+        assert collector._refresh_settled_versions("2026.7.4", RELEASES, NOW, LATER) == []
+    assert collector._refresh_settled_versions("2026.7.4", RELEASES, NOW, 0) == []   # out of time
+    assert ledger.load_ledger() == before

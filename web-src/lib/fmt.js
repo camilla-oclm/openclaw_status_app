@@ -51,11 +51,22 @@ export function fmtDate(iso) {
 }
 export function cap(s) { s = String(s || ""); return s.charAt(0).toUpperCase() + s.slice(1); }
 export function whenText(d) { return (d == null || d === 0) ? "today" : (d === 1 ? "yesterday" : d + " days ago"); }
-export function issueWord(n) { return n + (n === 1 ? " issue" : " issues"); }
 export function listNames(entries) {
   const names = entries.map((e) => e.label);
   if (names.length > 4) return names.slice(0, 3).join(", ") + " and " + (names.length - 3) + " more";
   if (names.length <= 1) return names.join("");
   return names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 }
-export function slugify(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "section"; }
+// Archived snapshots are this same page one folder down (archive/<version>.html), so links to
+// the site's own files climb out first. Relative on purpose: the page also works from disk.
+export function onArchive() { return /\/archive\/[^/]*$/.test(location.pathname); }
+export function siteRoot() { return onArchive() ? "../" : ""; }
+// "2026.12.9" < "2026.12.10", and a "-2" hotfix sorts after its base.
+export function compareVersions(a, b) {
+  const x = String(a).split(/[.-]/).map(Number), y = String(b).split(/[.-]/).map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}

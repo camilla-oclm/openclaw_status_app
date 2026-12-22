@@ -282,8 +282,11 @@ const { puppeteer, CHROME, pageFor, LONG_TITLE, DATA } = require("./fixture.js")
   //     Served over loopback HTTP — file:// documents have origin "null", where
   //     Chrome rejects history.replaceState with a URL (production is HTTPS).
   const http = require("http");
+  const asked = [];
   const server = http.createServer((req, res) => {
-    if ((req.url || "").split("?")[0] !== "/") { res.statusCode = 404; return res.end(); }
+    const url = (req.url || "").split("?")[0];
+    asked.push(url);
+    if (url !== "/" && url !== "/archive/2026.5.1.html") { res.statusCode = 404; return res.end(); }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.end(pageFor(DATA));
   });
@@ -443,6 +446,35 @@ const { puppeteer, CHROME, pageFor, LONG_TITLE, DATA } = require("./fixture.js")
     fw.label === "Update with care" && /^Too new to call for your stack/.test(fw.head));
   Object.assign(DATA, { recommendation: keep.rec, freshness: keep.fr, known_issues: keep.ki });
   if (keep.eg === undefined) delete DATA.evidence_gate; else DATA.evidence_gate = keep.eg;
+
+  // An archived snapshot is the same page one folder down: the links the client draws climb out
+  // of archive/, and it never asks for latest.json (that is about the current release).
+  const siteLinks = () => page.evaluate(() => Array.from(
+    document.querySelectorAll('.foot .meta a, #past-verdicts a.snap, #best-version a.reco-link'))
+    .map((a) => new URL(a.href).pathname).filter((p) => /latest\.json|llms|archive/.test(p)).sort().join(" "));
+  DATA.archived_versions = ["2026.5.9"];
+  DATA.version_history = [{ version: "2026.6.1", recommendation: "⚠️", assessed_at: "2026-06-07T00:00:00Z" },
+                          { version: "2026.5.9", recommendation: "⚠️", assessed_at: "2026-06-04T00:00:00Z" }];
+  // 2026.5.10 is a maintenance release dated after 2026.6.0: newer by date, older by version.
+  DATA.release_history = [{ version: "2026.6.1", published_at: "2026-06-06", highlights: ["a"] },
+                          { version: "2026.5.10", published_at: "2026-06-05", highlights: ["b"] },
+                          { version: "2026.6.0", published_at: "2026-06-03", highlights: ["c"] },
+                          { version: "2026.5.9", published_at: "2026-05-20", highlights: ["d"] }];
+  const want = "/archive/2026.5.9.html /archive/2026.5.9.html /latest.json /llms.txt";
+  await page.goto(base + "/", { waitUntil: "networkidle0" });
+  t("the homepage's own links resolve from the site root", (await siteLinks()) === want);
+  const catchup = await page.evaluate(() => ({
+    from: document.querySelector("#catchup .cu-select").value,
+    options: Array.from(document.querySelectorAll("#catchup option")).map((o) => o.value).join(" "),
+    ahead: Array.from(document.querySelectorAll("#catchup .cu-ver")).map((v) => v.textContent).join(" "),
+  }));
+  t("catching up goes by version, not date: a later maintenance release is not 'ahead'",
+    catchup.from === "2026.6.0" && catchup.options === "2026.6.0 2026.5.10 2026.5.9" && catchup.ahead === "v2026.6.1");
+  asked.length = 0;
+  await page.goto(base + "/archive/2026.5.1.html", { waitUntil: "networkidle0" });
+  t("an archived snapshot's links resolve from the site root too", (await siteLinks()) === want);
+  t("an archived snapshot never fetches latest.json", !asked.some((u) => /latest\.json/.test(u)));
+  ["archived_versions", "version_history", "release_history"].forEach((k) => delete DATA[k]);
   server.close();
 
   t("no page errors", errs.length === 0);

@@ -7,11 +7,12 @@ raw-data.json. No third-party data brokers.
 import json
 import re
 import sys
+import time
 import urllib.request
 
 from openclaw_status import config, github, release_changes
 from openclaw_status.lib import (
-    sanitize, save_json, load_json_or, notify, now_iso, version_from_release,
+    sanitize, save_json, load_json_or, norm_rec, notify, now_iso, version_from_release,
     PipelineTimer,
 )
 
@@ -53,6 +54,50 @@ def _refresh_ledger_issues(version: str, issues: list, release_date: str) -> lis
     print(f"  ♻️  Ledger refresh: {len(refreshed)}/{len(missing)} stored issues re-fetched"
           f" ({closed} closed upstream)")
     return issues + refreshed
+
+
+def _refresh_settled_versions(current: str, releases: list, now: str, deadline: float) -> list[str]:
+    """Bring the evidence behind "best version to run today" up to date; returns the versions
+    refreshed.
+
+    The main scout only follows the latest release. With a new one almost every day, an older
+    version's evidence would stop about a day after it shipped, and "7 days in the field, no
+    widespread breaker" would really describe that first day. So walk the releases that could
+    be the pick (verdict.recommended_version's own rules), newest first: re-fetch each one's
+    stored issues, search for new reports naming it, and stop at the first that still
+    qualifies, because nothing older is read. Starts no version after `deadline` and never
+    raises: a failure leaves the stored evidence as it was."""
+    from openclaw_status import ledger, verdict
+    done = []
+    try:
+        held = ledger.load_ledger()
+        eligible = {h.get("version") for h in load_json_or(config.HISTORY_FILE, [])
+                    if norm_rec(h.get("recommendation") or "") != "⏸️"}
+        for r in sorted(releases or [], key=lambda r: str(r.get("published_at") or ""), reverse=True):
+            version, published = version_from_release(r), r.get("published_at") or ""
+            if (r.get("prerelease") or version == current or version not in held
+                    or version not in eligible):
+                continue
+            age = verdict.days_between(now, published)
+            if age is None or age < verdict.SETTLED_MIN_DAYS:
+                continue
+            if time.time() > deadline:
+                print("  ⚠ best-version refresh out of time — keeping the last evidence", file=sys.stderr)
+                break
+            found = github.search_version_issues(version, published)
+            if found is None:
+                print("  ⚠ best-version refresh unavailable — keeping the last evidence", file=sys.stderr)
+                break
+            print(f"  🕰️  Best-version candidate v{version} ({age}d old): {len(found)} reports name it")
+            ledger.merge_version_issues(version, _refresh_ledger_issues(version, found, published),
+                                        now, release_date=published, superseded=True)
+            done.append(version)
+            entry = ledger.load_ledger().get(version)
+            if verdict.evidence_gate(verdict.superseded_issues(entry))["verdict"] != "⏸️":
+                break
+    except Exception as e:   # the pointer's upkeep must never cost the run
+        print(f"  ⚠ best-version refresh failed: {e}", file=sys.stderr)
+    return done
 
 
 def _label_drift_alert(issues: list, now: str) -> dict:
@@ -146,9 +191,6 @@ class SourceStatus:
             icon = {"ok": "✅", "empty": "⚠️", "failed": "❌"}.get(info["status"], "❓")
             lines.append(f"  {icon} {name}: {info['status']} {info['detail']}")
         return "\n".join(lines)
-
-    def has_failures(self) -> bool:
-        return any(r["status"] == "failed" for r in self.results.values())
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -254,8 +296,7 @@ def fetch_github_issues(release_body: str = "", prerelease_body: str = "", relea
     the PR-log tail that curation drops, so they're gone from `release_body` by the time it
     reaches here). When omitted, we fall back to parsing the bodies for backward compatibility.
     """
-    import time as _time
-    t0 = _time.time()
+    t0 = time.time()
     print("🐛 Scouting GitHub issues...")
 
     coverage = {}
@@ -284,7 +325,7 @@ def fetch_github_issues(release_body: str = "", prerelease_body: str = "", relea
         if num_str in prerelease_fixed:
             item["fixed_in"].append("prerelease")
 
-    elapsed = _time.time() - t0
+    elapsed = time.time() - t0
     n_relevant = sum(1 for i in issues if i.get("affects_version"))
     print(f"  Found {len(issues)} issues ({n_relevant} reference this version)")
     # A partial scout (the broad recency sweep dropped, or some searches failed) is recorded
@@ -348,7 +389,7 @@ def collect(output_path=None) -> dict:
     source_status = SourceStatus()
 
     print(f"\n{'='*60}")
-    print(f"OpenClaw Status — Data Collection")
+    print("OpenClaw Status — Data Collection")
     print(f"Time: {now}")
     print(f"{'='*60}\n")
 
@@ -492,6 +533,8 @@ def collect(output_path=None) -> dict:
         version, issues, now, release_date=release.get("published_at", "") if release else "")
     print(f"  📒 Ledger: {before} scouted → {len(issues)} accumulated "
           f"(+{len(ongoing_majors)} ongoing majors as context) for v{version or '?'}")
+    _refresh_settled_versions(version, all_releases, now, deadline=min(
+        time.time() + config.SETTLED_REFRESH_BUDGET_S, timer.start_time + config.COLLECT_TIMEOUT_S))
 
     # ── Calibration inputs (deterministic; grounds the verdict in prevalence) ──
     # A severity-seeking scout over a very large user base ALWAYS returns an alarming
