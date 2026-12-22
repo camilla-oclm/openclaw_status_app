@@ -32,6 +32,9 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
 - The sitemap leaves out the current version's snapshot, which names the homepage as its
   canonical address. The footer no longer says "community chatter": the page reads reactions
   and comments on GitHub issues, nothing else.
+- **Older archived pages get their fonts and links back.** Pages archived before this release
+  looked for fonts, `latest.json` and other archived pages in the wrong folder. The next
+  publish repairs them.
 
 ### Removed
 - Unused code: `github.has_token`, `github.version_relevant`, `lib.sanitize_for_html`,
