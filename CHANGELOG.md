@@ -40,6 +40,12 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   helpers and seven CSS variables.
 
 ### Changed
+- **The reviewer follows DeepSeek's newest Flash model by itself**
+  (`~deepseek/deepseek-flash-latest`, was the fixed `deepseek/deepseek-v4.1-flash`). A new
+  DeepSeek Flash release takes over without a code change; if it fails, the backup reviewer
+  steps in as before. The log and `usage.json` record which model actually answered. Tested on
+  a real payload: 20 of 20 planted mistakes caught, every call finished. A review now costs
+  $0.01–0.04.
 - **`deploy/provision.sh` can set the site up on a box that serves other sites.** The site's
   Caddy settings now go in their own file, `/etc/caddy/sites/<domain>.caddy`, and the main
   `/etc/caddy/Caddyfile` becomes one line that imports that folder. The script replaces the

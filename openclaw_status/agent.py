@@ -1001,6 +1001,9 @@ def _step_validator(context: str, primary_assessment: dict, deadline: float | No
         if result["success"] and "error" not in result["parsed"]:
             if n:
                 print(f"   ✓ Fallback validator {seat['model']} reviewed")
+            served = (result.get("usage") or {}).get("served_model")
+            if served and served != seat["model"]:
+                print(f"   Reviewed by: {served}")
             break
         if result["success"]:
             print(f"   ⚠️ Validator reply unusable ({seat['model']}): "

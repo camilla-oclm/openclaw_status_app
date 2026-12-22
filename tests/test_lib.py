@@ -518,8 +518,10 @@ def _or_body(content, tokens_out=16000, provider=None):
 def test_openrouter_call_records_provider_and_finish_reason(monkeypatch):
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "test-key")
     monkeypatch.setattr(lib.urllib.request, "urlopen",
-                        lambda req, timeout=None: _ORResp(_or_body('{"a": 1}', tokens_out=7, provider="Z.AI")))
-    out = lib.openrouter_call("x/y", "s", "u", retries=0)
+                        lambda req, timeout=None: _ORResp({**_or_body('{"a": 1}', tokens_out=7, provider="Z.AI"),
+                                                           "model": "x/y-0914"}))
+    out = lib.openrouter_call("~x/y-latest", "s", "u", retries=0)
+    assert out["usage"]["served_model"] == "x/y-0914"      # what a "latest" alias resolved to
     assert out["parsed"] == {"a": 1}
     assert out["content"] == '{"a": 1}'            # raw text, for the caller's own forensics
     assert out["usage"]["provider"] == "Z.AI"

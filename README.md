@@ -38,7 +38,7 @@ Each run goes **collect → assess → render**:
    an RSS feed, the badge and `llms.txt` for agents. Low-confidence or broken results are never
    published.
 
-A run takes a few minutes and costs about $0.02.
+A run takes a few minutes and costs a few cents.
 
 ## Use the verdict in your update script
 

@@ -131,8 +131,17 @@ PRIMARY_PROVIDER = {"order": ["z-ai", "nextbit", "novita"], "allow_fallbacks": F
 # raised no material flag on a corrected sample, and finished 16/16 calls in 16–59 s
 # (median 36 s) at ~$0.005/call. It reasons, so the validator call gets the wide token
 # budget too (see _step_validator) or its JSON would truncate like the analyst's did.
-# Rollback = "qwen/qwen3.7-plus" with VALIDATOR_PROVIDER = None.
-VALIDATOR_MODEL = "deepseek/deepseek-v4.1-flash"
+# → "~deepseek/deepseek-flash-latest" (2026-12-22, owner's call): OpenRouter redirects it to
+# DeepSeek's newest Flash model, so the seat follows new releases without a code change. The
+# 09-10 snapshot had lost its first-party host and returned an empty reply in 1 of 2 tries.
+# Same seeded-defect test on that day's real payload: the alias (then v4.1-flash-1214, served
+# by DeepSeek) caught 20/20 planted defects over 4 runs and finished 7/7 calls in 40–135 s,
+# at $0.01–0.04 each. The model can change without a test, so each review logs what actually
+# answered ("Reviewed by: …" in the journal, served_model in usage.json); a new model that
+# fails outright hands over to VALIDATOR_FALLBACK_MODELS. The analyst seat stays pinned: the
+# same kind of alias failed there (see the 2026-08-04 note above).
+# Rollback = "deepseek/deepseek-v4.1-flash-1214", the model this was tested on.
+VALIDATOR_MODEL = "~deepseek/deepseek-flash-latest"
 VALIDATOR_REASONING = _REASONING_HIGH
 # Provider allowlist for the validator's own call, same shape and reasoning as
 # PRIMARY_PROVIDER: this model fans out over 22 hosts, among them the long-tail hosts

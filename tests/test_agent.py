@@ -1628,7 +1628,8 @@ def test_validator_provider_is_an_allowlist_without_pool_fallback():
     pool fallback OFF, the fallback validator SEAT is the safety net."""
     pin = config.VALIDATOR_PROVIDER
     assert pin["allow_fallbacks"] is False
-    assert pin["order"][0] == config.VALIDATOR_MODEL.split("/")[0] == "deepseek"
+    # A "~…-latest" alias still names its provider before the slash.
+    assert pin["order"][0] == config.VALIDATOR_MODEL.lstrip("~").split("/")[0] == "deepseek"
     assert all(s == s.lower() and "/" not in s and " " not in s for s in pin["order"]), "slugs, not display names"
     assert config.VALIDATOR_FALLBACK_MODELS, "a fail-fast pin needs a seat to fail over to"
 
@@ -1812,6 +1813,18 @@ def test_validator_reply_without_a_verdict_is_never_published_as_agreement(tmp_p
     assert agent.run_assessment_pipeline(raw=_raw_sources())["success"] is True
     assert seats == [config.VALIDATOR_MODEL, config.VALIDATOR_FALLBACK_MODELS[0]["model"]]
     assert json.loads(config.ASSESSMENT_FILE.read_text())["validator_unreviewed"] is True
+
+
+def test_the_journal_names_the_model_behind_a_latest_alias(monkeypatch, capsys):
+    def reply(served):
+        monkeypatch.setattr(agent, "openrouter_call", lambda model, *a, **kw: {
+            "success": True, "model": model, "parsed": {"agrees": True}, "usage": {"served_model": served}})
+        agent._step_validator("ctx", _valid_assessment())
+        return capsys.readouterr().out
+    monkeypatch.setattr(config, "VALIDATOR_MODEL", "~deepseek/deepseek-flash-latest")
+    assert "Reviewed by: deepseek/deepseek-v9-flash" in reply("deepseek/deepseek-v9-flash")
+    monkeypatch.setattr(config, "VALIDATOR_MODEL", "deepseek/deepseek-v9-flash")
+    assert "Reviewed by" not in reply("deepseek/deepseek-v9-flash")          # nothing to add
 
 
 def test_validator_disagreement_with_odd_fields_does_not_crash_the_run(monkeypatch):
