@@ -76,10 +76,9 @@ def smoke_test_html(html_path: str, expected_version: str = "") -> dict:
         checks.append({"name": "version_present", "passed": True, "detail": "No version to check"})
 
     # Exclude the injected data zone from structural checks — it legitimately
-    # contains arbitrary LLM text that must not be parsed as markup. Supports both
-    # the JSON <script> contract and the legacy `var DATA = {...};` contract.
+    # contains arbitrary LLM text that must not be parsed as markup.
     data_zone = re.compile(
-        r'<script id="assessment-data"[^>]*>.*?</script>|var DATA = \{.*?\};',
+        r'<script id="assessment-data"[^>]*>.*?</script>',
         flags=re.DOTALL | re.IGNORECASE,
     )
     structural = data_zone.sub("", content)
@@ -178,6 +177,18 @@ def _self_canonicalize(path: Path, version: str) -> None:
     path.write_text(html, encoding="utf-8")
 
 
+# The page links its own files relatively ("fonts/…", "latest.json"), so it also works opened
+# from disk. One folder down, in archive/, those links need a "../".
+_RELATIVE_FILE = re.compile(r'(href="|url\()(?=(?:fonts/|latest\.json|llms(?:-full)?\.txt))')
+
+
+def _reroot_relative_links(path: Path) -> None:
+    """Point a snapshot's relative links at the site root. The links the client draws handle
+    this themselves (web-src/lib/fmt.js siteRoot)."""
+    html = path.read_text(encoding="utf-8")
+    path.write_text(_RELATIVE_FILE.sub(r"\1../", html), encoding="utf-8")
+
+
 def _backup_existing(output_path: str, new_version: str = "") -> str | None:
     """Snapshot the current page before it's overwritten.
 
@@ -205,6 +216,7 @@ def _backup_existing(output_path: str, new_version: str = "") -> str | None:
     config.ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
     dest = config.ARCHIVE_DIR / f"{version}.html"
     shutil.copy2(str(p), str(dest))
+    _reroot_relative_links(dest)
     # A snapshot of the version we're *re-rendering* is identical to the new homepage,
     # so it keeps canonical → "/" (avoid a duplicate). A snapshot of a now-superseded
     # version self-canonicalises so it can be indexed on its own.
@@ -957,7 +969,7 @@ def _build_assessment_data(assessment_raw: dict, raw: dict) -> dict:
 def _inject_data(html: str, data: dict) -> str:
     """Inject the assessment data dict into the template.
 
-    Preferred contract: a `<script id="assessment-data" type="application/json">`
+    The contract: a `<script id="assessment-data" type="application/json">`
     block whose body is replaced with the JSON. EVERY `<` is escaped to its JSON
     unicode escape `\\u003c` so no string value can break out of the <script> tag.
     Escaping only `</` is not enough: a value like `<!--<script` enters the HTML
@@ -965,7 +977,6 @@ def _inject_data(html: str, data: dict) -> str:
     document, so we neutralise `<` wholesale — exactly as `_json_ld` does. `<`
     round-trips through JSON.parse / json.loads unchanged.
 
-    Falls back to the legacy `var DATA = {...};` contract for older templates.
     A replacement *function* is used so backslashes in the JSON are never treated
     as regex backreferences.
     """
@@ -977,15 +988,6 @@ def _inject_data(html: str, data: dict) -> str:
     )
     if sd_pattern.search(html):
         return sd_pattern.sub(lambda m: m.group(1) + "\n" + safe_json + "\n" + m.group(3), html, count=1)
-
-    # Legacy templates: var DATA = {...};
-    legacy = re.compile(r"var DATA = \{.*?\};", flags=re.DOTALL)
-    m = legacy.search(html)
-    if m:
-        # Escape every "<" exactly like the preferred path so no string value can close
-        # the <script> early or open a comment/nested-script (e.g. "</script>" or "<!--<script").
-        legacy_json = json.dumps(data, indent=4, ensure_ascii=True).replace("<", "\\u003c")
-        return html[:m.start()] + f"var DATA = {legacy_json};" + html[m.end():]
 
     print("⚠️ Could not find a data injection point in template — data not injected")
     return html
@@ -1087,11 +1089,14 @@ def _write_feed(data: dict, output_path: str) -> None:
         else:
             link = site + "/"
         pub = _rfc822(e.get("assessed_at", ""))
+        # One feed entry per version AND answer: a reader announces a new release or a changed
+        # verdict once, not every re-assessment that repeats the same answer.
+        guid = f"v{ver}-{label.replace(' ', '-')}"
         items.append(
             "    <item>\n"
             f"      <title>{_xml_escape(f'OpenClaw v{ver}: {label}')}</title>\n"
             f"      <link>{_xml_escape(link)}</link>\n"
-            f"      <guid isPermaLink=\"false\">v{_xml_escape(ver)}-{_xml_escape(str(e.get('assessed_at',''))[:19])}</guid>\n"
+            f"      <guid isPermaLink=\"false\">{_xml_escape(guid)}</guid>\n"
             + (f"      <pubDate>{pub}</pubDate>\n" if pub else "")
             + f"      <description>{_xml_escape(e.get('headline') or e.get('reason') or '')}</description>\n"
             "    </item>"
@@ -1298,7 +1303,7 @@ def _llms_txt(data: dict) -> str:
         line = f"- Evidence gate: {eg.get('verdict', '')} — {eg['reason']}"
         dep = eg.get("departure") or {}
         if dep.get("departed"):
-            line += (f" The analyst chose to be more cautious than the gate"
+            line += (" The analyst chose to be more cautious than the gate"
                      + (f": {dep['reason']}" if dep.get("reason") else " (no reason given)."))
         L.append(line)
     if data.get("recommended_version") is not None:
@@ -1653,7 +1658,8 @@ def _write_robots(output_path: str) -> None:
 
 
 def _write_sitemap(data: dict, output_path: str) -> None:
-    """sitemap.xml → the homepage + every archived per-version snapshot."""
+    """sitemap.xml → the homepage + every past version's snapshot. The current version's
+    snapshot is left out: it names the homepage as its canonical address."""
     site = config.SITE_URL.rstrip("/")
     lastmod = (data.get("assessed_at", "") or "")[:10]
     urls = [("    <url>\n"
@@ -1662,6 +1668,8 @@ def _write_sitemap(data: dict, output_path: str) -> None:
              + "      <changefreq>daily</changefreq>\n      <priority>1.0</priority>\n"
              "    </url>")]
     for ver in (data.get("archived_versions") or []):
+        if ver == data.get("version"):
+            continue
         urls.append("    <url>\n"
                     f"      <loc>{site}/archive/{_xml_escape(ver)}.html</loc>\n"
                     "      <changefreq>monthly</changefreq>\n      <priority>0.4</priority>\n"

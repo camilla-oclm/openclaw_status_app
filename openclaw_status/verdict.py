@@ -21,7 +21,9 @@ client JS (template.html `blockersFor`):
    and a page that only ever grades the newest release never answers it. A release is
    *settled* once it has been in the field for `SETTLED_MIN_DAYS`, its last verdict was
    not ⏸️, and its own ledger shows no widespread breaker. The newest settled release
-   is the recommendation; the latest release is named alongside it.
+   is the recommendation; the latest release is named alongside it. The collector keeps
+   the pick's ledger current (collector._refresh_settled_versions), so "no widespread
+   breaker" covers the release's whole time in the field, not just its days as the latest.
 
 3. **The plain-language status vocabulary** — the words the page, llms.txt and SSR
    all use for the same verdict, plus the "too new to call" state a fresh release
@@ -215,7 +217,7 @@ def _date(s) -> datetime | None:
         return None
 
 
-def _days_between(later, earlier) -> int | None:
+def days_between(later, earlier) -> int | None:
     a, b = _date(later), _date(earlier)
     if a is None or b is None:
         return None
@@ -229,6 +231,12 @@ def _ledger_issues(entry) -> list:
     if isinstance(store, list):
         return [i for i in store if isinstance(i, dict)]
     return []
+
+
+def superseded_issues(entry) -> list:
+    """An older release's ledger issues, all counted as open: a fix merged since went into a
+    LATER release, so an upstream close doesn't clear it for anyone installing this one."""
+    return [{**i, "state": "open"} for i in _ledger_issues(entry)]
 
 
 def _brief(issue: dict) -> dict:
@@ -261,10 +269,10 @@ def recommended_version(*, release_history: list, version_history: list, ledger:
         entry = (ledger or {}).get(v)
         if not isinstance(entry, dict):
             continue                              # ledger pruned — no evidence to judge on
-        issues = _ledger_issues(entry)
+        issues = _ledger_issues(entry) if v == current_version else superseded_issues(entry)
         gate = evidence_gate(issues)
         last_rec = norm_rec(str(hist[v].get("recommendation") or ""))
-        age = _days_between(today, r.get("published_at"))
+        age = days_between(today, r.get("published_at"))
         settled = (age is not None and age >= SETTLED_MIN_DAYS
                    and last_rec != "⏸️" and gate["verdict"] != "⏸️")
         blockers = credible_blockers(issues)

@@ -42,7 +42,6 @@ ALERT_WEBHOOK_URL = os.getenv("ALERT_WEBHOOK_URL")
 REPO_OWNER = "openclaw"
 REPO_NAME = "openclaw"
 NPM_PACKAGE = "openclaw"
-REPO_PATH = f"{REPO_OWNER}-{REPO_NAME}"
 
 # ── Model config ────────────────────────────────────────────────────────────
 # All models are served through OpenRouter. The analyst seat is back on V4 Pro —
@@ -269,6 +268,10 @@ ETAG_CACHE_FILE = DATA_DIR / "etag-cache.json"
 ISSUE_LEDGER_FILE = DATA_DIR / "issue-ledger.json"
 LEDGER_MAX_ISSUES_PER_VERSION = 60   # cap per version (keep the highest-ranked)
 LEDGER_KEEP_VERSIONS = 12            # prune the ledger to the most-recently-seen versions
+# Each run also refreshes the ledger behind "the best version to run today": two GitHub calls
+# (~10 s) per version, newest first, until one qualifies. Stop starting new ones after this
+# long, or at COLLECT_TIMEOUT_S if that comes first (the TimeoutStartSec invariant above).
+SETTLED_REFRESH_BUDGET_S = 90
 
 # Label-drift tripwire (observability only — never blocks a run or changes a verdict):
 # ping Discord once per unknown label that starts trending on scouted issues, so a
@@ -371,7 +374,7 @@ ASSESS_CADENCE_TIERS = [(48, 8), (96, 12), (168, 24), (336, 36), (None, 48)]
 SCHEDULE_GRACE_H = 0.5
 # New-release retry backoff. A new release fires an immediate assessment, but if that assess
 # persistently FAILS, assessment.json never advances past the old version, so the "new release"
-# signal would re-fire every hourly tick and re-spend / alert-storm. Only re-fire once this many
-# hours have passed since the last run (a genuinely new release is normally detected after a
-# cadence gap ≫ this, so first detection stays prompt; only rapid re-attempts back off).
+# signal would re-fire every hourly tick and re-spend / alert-storm. Once a run has started
+# since the release came out, only re-fire after this many hours. The first look never waits:
+# a last run from before the release says nothing about it (scheduler.should_run).
 NEW_RELEASE_RETRY_H = 6

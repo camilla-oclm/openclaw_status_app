@@ -25,39 +25,46 @@ def cmd_collect(args):
 
 def cmd_assess(args):
     from .agent import run_assessment_pipeline
-    single = getattr(args, "single", False) or "--single" in sys.argv
-    result = run_assessment_pipeline(single_call=single)
+    result = run_assessment_pipeline(single_call=getattr(args, "single", False))
     if not result["success"]:
         sys.exit(1)
 
 
 def cmd_render_assessment(args):
     from .render import render_assessment_page
-    out = getattr(args, "output", None) or str(config.OUTPUT_HTML)
-    render_assessment_page(output_path=out)
+    render_assessment_page()
 
 
 def _populate_run_log(run_log):
     """Best-effort: fill the run log from the pipeline's just-written outputs so
-    run-log.json is a real audit trail (run never fails on a logging hiccup)."""
+    run-log.json is a real audit trail (run never fails on a logging hiccup). A run that died
+    early leaves the PREVIOUS run's files in place, so each one counts only if it was written
+    after this run started; otherwise a failed run would be logged with an older run's cost."""
     from openclaw_status.lib import load_json
+
+    def _from_this_run(stamp):
+        at, start = _parse_dt(stamp), _parse_dt(run_log.start_time)
+        return bool(at and start and at >= start)
+
     try:
         raw = load_json(config.RAW_DATA_FILE)
-        run_log.update(
-            source_status=raw.get("source_status", {}),
-            pipeline_aborted=bool(raw.get("pipeline_aborted", False)),
-            abort_reason=raw.get("abort_reason", ""),
-        )
+        if _from_this_run(raw.get("collected_at")):
+            run_log.update(
+                source_status=raw.get("source_status", {}),
+                pipeline_aborted=bool(raw.get("pipeline_aborted", False)),
+                abort_reason=raw.get("abort_reason", ""),
+            )
     except Exception:
         pass
     try:
         a = load_json(config.ASSESSMENT_FILE)
-        run_log.update(
-            cost_usd=(a.get("usage") or {}).get("cost_usd", 0),
-            model_used=a.get("primary_model", ""),
-            recommendation=(a.get("assessment") or {}).get("recommendation", ""),
-            validation_errors=a.get("validation_errors", []),
-        )
+        if _from_this_run(a.get("assessed_at")):
+            run_log.update(
+                cost_usd=(a.get("usage") or {}).get("cost_usd", 0),
+                model_used=a.get("primary_model", ""),
+                recommendation=(a.get("assessment") or {}).get("recommendation", ""),
+                validation_errors=a.get("validation_errors", []),
+            )
     except Exception:
         pass
 

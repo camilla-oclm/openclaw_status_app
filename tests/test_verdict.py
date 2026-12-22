@@ -183,6 +183,18 @@ def test_skip_verdict_or_widespread_blocker_disqualifies():
     assert r["version"] == "2.0" and r["kind"] == "settled"
 
 
+def test_a_fix_merged_later_does_not_clear_an_older_release():
+    # Closed upstream = fixed in a LATER release. The one being recommended still carries it:
+    # an ordinary blocker stays listed, and a widespread one still disqualifies.
+    fixed = issue(number=44, severity="critical", state="closed", state_reason="completed")
+    led = _ledger(**{"2.3": [], "2.2": [], "2.1": [fixed], "2.0": []})
+    pick = lambda: verdict.recommended_version(
+        release_history=RH, version_history=VH, ledger=led, current_version="2.3", today="2026-09-02")
+    assert pick()["version"] == "2.1" and [b["number"] for b in pick()["blockers"]] == [44]
+    fixed["impact"] = "high"
+    assert pick()["version"] == "2.0"
+
+
 def test_nothing_settled_yields_none_kind():
     vh = [dict(h, recommendation="⏸️") for h in VH]
     led = _ledger(**{"2.3": [], "2.2": [], "2.1": [], "2.0": []})

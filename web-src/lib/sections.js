@@ -4,7 +4,7 @@
 import { PLAT, COMP_LABEL, IMPACT, SEVW } from "./tables.js";
 import { issueComponents, platformIssues, worstSeverity } from "./verdict.js";
 import { prepTimeline } from "./charts.js";
-import { cap as capWord } from "./fmt.js";
+import { cap as capWord, compareVersions } from "./fmt.js";
 
 export function hasThesis(d) { return !!d.thesis; }
 export function evidenceCards(d) {
@@ -30,7 +30,9 @@ export function changeGroups(d) {
 }
 export function releaseHistory(d) {
   const rh = (d.release_history || []).filter((r) => r.version);
-  rh.sort((a, b) => String(b.published_at).localeCompare(String(a.published_at)));   // newest first
+  // Highest version first, not latest date: a maintenance release (2026.11.34) can come out
+  // after 2026.12.16 without being an upgrade from it.
+  rh.sort((a, b) => compareVersions(b.version, a.version));
   return rh;
 }
 export function hasCatchup(d) { return releaseHistory(d).length >= 2; }

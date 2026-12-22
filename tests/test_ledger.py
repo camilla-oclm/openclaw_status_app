@@ -224,7 +224,6 @@ def test_ledger_orders_by_importance_weight(led):
 
 
 def test_closed_issue_handling(led):
-    from openclaw_status import github
     # not-planned / duplicate closures are dropped at admission…
     out = ledger.merge_version_issues(
         "2026.7.1",
@@ -309,3 +308,19 @@ def test_closure_memory_survives_the_cap(led, monkeypatch):
     assert set(raw["2026.7.1"]["issues"]) == {"2", "3"}      # capped out the relieved one
     stats = ledger.closure_stats("2026.7.1")
     assert stats == {"tracked_total": 3, "closed_completed": 1, "closed_noise": 0}
+
+
+def test_superseded_refresh_keeps_pruning_order_and_widespread_issues(led, monkeypatch):
+    """Refreshing an older release must not make it look recently assessed (last_seen orders
+    the pruning), and at the cap a closed widespread breaker outranks quieter open reports."""
+    def rec(n, **kw):
+        return {"number": n, "title": f"crash {n}", "labels": ["P1"], "affects_version": True,
+                "version_match": "exact", "impact": "low", "reactions": 0, "comments": 0, **kw}
+    monkeypatch.setattr(config, "LEDGER_MAX_ISSUES_PER_VERSION", 2)
+    ledger.merge_version_issues("1.0", [rec(1), rec(2)], now="2026-01-01T00:00:00+00:00")
+    loud = rec(3, impact="high", reactions=40, state="closed", state_reason="completed")
+    out = ledger.merge_version_issues("1.0", [loud], now="2026-01-09T00:00:00+00:00", superseded=True)
+    entry = ledger.load_ledger()["1.0"]
+    assert entry["last_seen"] == "2026-01-01T00:00:00+00:00"
+    assert entry["refreshed_at"] == "2026-01-09T00:00:00+00:00"
+    assert [i["number"] for i in out] == [3, 1] and set(entry["issues"]) == {"3", "1"}

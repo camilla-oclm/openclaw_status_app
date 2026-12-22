@@ -104,33 +104,37 @@ def test_is_diamond():
     assert github.is_diamond([]) is False
 
 
-# ── version_relevant ─────────────────────────────────────────────────────────
+# ── version relevance (any version_match tier but "none") ─────────────────────
+
+def _relevant(text, version):
+    return github.version_match(text, version) != "none"
+
 
 def test_version_relevant_exact():
-    assert github.version_relevant("crash on 2026.6.1 at startup", "2026.6.1") is True
-    assert github.version_relevant("upgraded to v2026.6.1", "2026.6.1") is True
+    assert _relevant("crash on 2026.6.1 at startup", "2026.6.1") is True
+    assert _relevant("upgraded to v2026.6.1", "2026.6.1") is True
 
 
 def test_version_relevant_series():
     # mentions the minor series but not the exact patch
-    assert github.version_relevant("broken since the 2026.6 line", "2026.6.1") is True
+    assert _relevant("broken since the 2026.6 line", "2026.6.1") is True
 
 
 def test_version_relevant_negative():
-    assert github.version_relevant("old issue from 2025.1", "2026.6.1") is False
-    assert github.version_relevant("anything", "") is False
-    assert github.version_relevant("", "2026.6.1") is False
+    assert _relevant("old issue from 2025.1", "2026.6.1") is False
+    assert _relevant("anything", "") is False
+    assert _relevant("", "2026.6.1") is False
 
 
 def test_version_relevant_series_not_substring():
     # The series "2026.6" must match as a whole number-token, not as a substring of a
     # different series ("2026.60"/"2026.66") or glued to other digits.
-    assert github.version_relevant("regression in 2026.60 build", "2026.6.6") is False
-    assert github.version_relevant("seen on 2026.66", "2026.6.6") is False
-    assert github.version_relevant("PR 12026.6 thousand", "2026.6.6") is False
+    assert _relevant("regression in 2026.60 build", "2026.6.6") is False
+    assert _relevant("seen on 2026.66", "2026.6.6") is False
+    assert _relevant("PR 12026.6 thousand", "2026.6.6") is False
     # …but a genuine series mention (and a same-series patch) still match.
-    assert github.version_relevant("broke in the 2026.6 series", "2026.6.6") is True
-    assert github.version_relevant("also affects 2026.6.1", "2026.6.6") is True
+    assert _relevant("broke in the 2026.6 series", "2026.6.6") is True
+    assert _relevant("also affects 2026.6.1", "2026.6.6") is True
 
 
 # ── impact_level ─────────────────────────────────────────────────────────────
@@ -469,7 +473,6 @@ def test_release_base_nums_ignores_prerelease_suffix():
 
 def test_no_token_means_unavailable(monkeypatch):
     monkeypatch.setattr(config, "GITHUB_TOKEN", None)
-    assert github.has_token() is False
     assert github.gh_graphql("query{}") is None
     assert github.gh_rest("/rate_limit") is None
     assert github.search_issues("repo:x is:issue") is None
@@ -658,8 +661,8 @@ def test_version_match_levels():
     assert github.version_match("seen on 2026.6.110", v) == "none"
     assert github.version_match("this is about 2026.60 only", v) == "none"
     assert github.version_match("regressed in v2026.6.1", v) == "series"
-    assert github.version_relevant("the 2026.6 series has this bug", v) is True
-    assert github.version_relevant("nothing relevant", v) is False
+    assert _relevant("the 2026.6 series has this bug", v) is True
+    assert _relevant("nothing relevant", v) is False
 
 
 def test_version_match_prerelease_tier():
@@ -680,7 +683,7 @@ def test_version_match_prerelease_tier():
     assert github.version_match("seen on 2026.7.2-beta.1", v) == "none"
     # Pre-release mentions still make the issue version-relevant (admission + the
     # client's conservative blocker logic both key off affects_version).
-    assert github.version_relevant("crashes on 2026.7.1-beta.6", v) is True
+    assert _relevant("crashes on 2026.7.1-beta.6", v) is True
 
 
 def test_version_match_newer_series_versions_pin_nothing():
@@ -694,7 +697,7 @@ def test_version_match_newer_series_versions_pin_nothing():
     assert github.version_match("v2026.7.2 STRICT migration fails", v) == "none"
     assert github.version_match("repro on 2026.7.2-beta.2", v) == "none"
     assert github.version_match("the 2026.7.10 nightly shows it too", v) == "none"
-    assert github.version_relevant("repro on 2026.7.2-beta.2", v) is False
+    assert _relevant("repro on 2026.7.2-beta.2", v) is False
     # …but an OLDER same-series mention still counts (a regression seen earlier in
     # the series may persist into this release)…
     assert github.version_match("broke in 2026.7.0, still broken", v) == "series"
@@ -923,3 +926,18 @@ def test_hotfix_chain_ignores_newer_draft_and_prerelease_siblings():
         {"version": "2026.7.1-1-beta.1", "prerelease": True},
     ]
     assert [r["version"] for r in github.hotfix_chain(rel, releases)] == ["2026.7.1-1"]
+
+
+def test_search_version_issues_keeps_only_exact_defect_reports(monkeypatch):
+    queries = []
+    nodes = [_scout_node(1, "Crash on 2026.6.8", ["P1"], thumbs=20),
+             _scout_node(2, "Crash on 2026.6.80", ["P1"]),                  # a different version
+             _scout_node(3, "[Feature]: nicer 2026.6.8 banner", []),
+             _scout_node(4, "Old crash on 2026.6.8", ["stale"])]
+    nodes[0]["state"], nodes[0]["stateReason"] = "CLOSED", "COMPLETED"
+    monkeypatch.setattr(github, "search_issues", lambda q, limit: queries.append(q) or nodes)
+    got = github.search_version_issues("2026.6.8", "2026-06-20T10:00:00Z")
+    assert [(i["number"], i["state"], i["version_match"]) for i in got] == [(1, "closed", "exact")]
+    assert '"2026.6.8" created:>=2026-06-20 ' in queries[0] and "is:open" not in queries[0]
+    monkeypatch.setattr(github, "search_issues", lambda q, limit: None)
+    assert github.search_version_issues("2026.6.8") is None                  # unavailable ≠ clean

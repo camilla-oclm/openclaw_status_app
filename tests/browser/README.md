@@ -4,13 +4,12 @@ Headless tests that exercise the **real** client-side JS in `web/template.html` 
 can't be covered by the hermetic Python `pytest` suite (the deploy box has no Node, and a Python
 re-implementation would risk drifting from the shipped JS).
 
-These are **not** run by `pytest`. They need Node plus a puppeteer install and a
-Chrome/Chromium binary — neither is committed (`package.json` is gitignored), so on a
-fresh clone install one of the two supported shapes first:
+These are **not** run by `pytest`. They need Node, the pinned toolchain and a
+Chrome/Chromium binary, so on a fresh clone:
 
 ```bash
-npm i puppeteer            # bundles its own Chrome
-npm i puppeteer-core       # lighter; drives a Chrome/Chromium you already have
+npm ci                                # puppeteer-core; drives a Chrome/Chromium you already have
+npm install --no-save puppeteer       # only if you have none: bundles its own Chrome
 ```
 
 Then run any suite from the repo root:

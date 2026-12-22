@@ -51,6 +51,15 @@ def test_new_release_runs_on_first_detection():
     assert run is True and "new release" in why
 
 
+def test_a_new_releases_first_look_never_waits_for_the_backoff():
+    # The last run (2h ago) was about the PREVIOUS version: the new release came out after it.
+    # With near-daily releases this used to hold a new release back for up to five ticks.
+    run, why = scheduler.should_run(NOW, ago(1), "2026.7.0", "2026.6.8", ago(2))
+    assert run is True and "new release" in why
+    # No publish date → can't tell, so the backoff still applies.
+    assert scheduler.should_run(NOW, None, "2026.7.0", "2026.6.8", ago(2))[0] is False
+
+
 def test_new_release_backs_off_after_a_recent_attempt():
     # D12: a new release whose assess keeps FAILING (assessment.json never advances) must NOT
     # re-fire every hourly tick. A run within NEW_RELEASE_RETRY_H does not re-launch — the

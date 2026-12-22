@@ -6,6 +6,7 @@ import App from "./App.svelte";
 import { app, bootStack, setStack } from "./lib/state.svelte.js";
 import { setupVerdict, setupBlockers, keyVerdict } from "./lib/verdict.js";
 import { registry } from "./lib/dom.js";
+import { onArchive } from "./lib/fmt.js";
 
 // DATA comes from the inlined assessment-data JSON block (the build-time copy, always present)
 // and, when reachable, a runtime fetch('latest.json'): the page renders from the inline copy
@@ -72,7 +73,8 @@ if (location.hash) setTimeout(scrollToHash, 60);
 // refresh from it. Pure addition — any failure leaves the inline data on screen. A stale
 // (e.g. intermediary-cached) copy never downgrades a fresher inline one, and the same run
 // isn't swapped in (that would only reset open tabs and expanded rows for zero change).
-if (window.fetch) {
+// An archived snapshot stays as it was: latest.json is about the current release.
+if (window.fetch && !onArchive()) {
   fetch("latest.json", { cache: "no-store" })
     .then((r) => { if (!r.ok) throw new Error("http " + r.status); return r.json(); })
     .then((d) => {

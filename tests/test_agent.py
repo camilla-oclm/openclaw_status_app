@@ -1647,7 +1647,7 @@ def test_provider_prefs_ride_primary_seats_only(monkeypatch):
         if model == config.PRIMARY_MODEL:
             return {"success": False, "parsed": {}, "model": model, "usage": {},
                     "error": "boom"}
-        return {"success": True, "parsed": valid, "model": model,
+        return {"success": True, "parsed": {**valid, "agrees": True}, "model": model,
                 "usage": {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.01,
                           "latency_ms": 1}}
 
@@ -1782,3 +1782,41 @@ def test_pipeline_gate_agreeing_verdict_is_untouched(tmp_path, monkeypatch):
                                       "reason": "No credible blocking issue is confirmed for this version.",
                                       "floor_applied": False,
                                       "departure": {"departed": False, "reason": ""}}
+
+
+# ── a malformed validator reply is a failed review ────────────────────────────
+
+def test_check_review_shapes():
+    ok = agent._check_review({"agrees": "False", "critique": None, "logical_errors": "one", "missed_issues": None})
+    assert ok["agrees"] is False and ok["critique"] == ""
+    assert ok["logical_errors"] == ["one"] and ok["missed_issues"] == []
+    for bad in ([], "text", None, {}, {"critique": "fine"}, {"agrees": None}, {"agrees": "maybe"}):
+        assert "error" in agent._check_review(bad), bad
+    assert agent._check_review({"error": "Failed to parse JSON"}) == {"error": "Failed to parse JSON"}
+
+
+def test_validator_reply_without_a_verdict_is_never_published_as_agreement(tmp_path, monkeypatch):
+    """A reply that never said "agrees" used to publish as "second model agreed"."""
+    _pipeline_files(tmp_path, monkeypatch)
+    seats = []
+
+    def fake_call(model, system, user, **kw):
+        if "VALIDATOR" in system:
+            seats.append(model)
+            return {"success": True, "parsed": {"critique": "looks at the wrong thing"},
+                    "model": model, "usage": {**_USAGE, "cost_usd": 0.001}}
+        return {"success": True, "parsed": _valid_assessment(), "model": model,
+                "usage": {**_USAGE, "cost_usd": 0.005}}
+    monkeypatch.setattr(agent, "openrouter_call", fake_call)
+
+    assert agent.run_assessment_pipeline(raw=_raw_sources())["success"] is True
+    assert seats == [config.VALIDATOR_MODEL, config.VALIDATOR_FALLBACK_MODELS[0]["model"]]
+    assert json.loads(config.ASSESSMENT_FILE.read_text())["validator_unreviewed"] is True
+
+
+def test_validator_disagreement_with_odd_fields_does_not_crash_the_run(monkeypatch):
+    monkeypatch.setattr(agent, "openrouter_call", lambda model, *a, **kw: {
+        "success": True, "model": model, "usage": {},
+        "parsed": {"agrees": False, "critique": None, "logical_errors": [{"flaw": "x"}]}})
+    out = agent._step_validator("ctx", _valid_assessment())
+    assert out["parsed"]["agrees"] is False and out["parsed"]["critique"] == ""

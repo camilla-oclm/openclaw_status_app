@@ -50,10 +50,6 @@ query($q: String!, $n: Int!) {
 }""" % _ISSUE_FIELDS
 
 
-def has_token() -> bool:
-    return bool(config.GITHUB_TOKEN)
-
-
 def gh_graphql(query: str, variables: dict = None, timeout: int = 30,
                tolerate: tuple = ()) -> dict | None:
     """Run a GraphQL query against the GitHub API. Returns the `data` object, or
@@ -101,6 +97,28 @@ def search_issues(query_string: str, limit: int = 25, timeout: int = 30) -> list
         return None
     nodes = (data.get("search") or {}).get("nodes") or []
     return [n for n in nodes if n]  # drop nulls (non-Issue search hits)
+
+
+def search_version_issues(version: str, release_date: str = "", limit: int = 50) -> list | None:
+    """Issues naming exactly `version`, most-reacted first, open or closed, normalized.
+
+    For a superseded release: closed ones count too, because a widespread breaker is often
+    fixed (and closed) within a day, in the NEXT release. Same filters as scout_issues.
+    None when the API is unavailable."""
+    since = f" created:>={release_date[:10]}" if release_date else ""
+    nodes = search_issues(f'repo:{config.REPO_OWNER}/{config.REPO_NAME} is:issue "{version}"{since} '
+                          "-label:enhancement sort:reactions-+1-desc", limit)
+    if nodes is None:
+        return None
+    out = []
+    for node in nodes:
+        labels = [l.get("name", "") for l in (node.get("labels") or {}).get("nodes", [])]
+        if node.get("number") is None or "stale" in labels or is_feature(node.get("title", ""), labels):
+            continue
+        issue = normalize_node(node, release_date, version)
+        if issue["version_match"] == "exact":   # the search also hits near-miss tokens
+            out.append(issue)
+    return out
 
 
 def fetch_issues_by_number(numbers, timeout: int = 45) -> list | None:
@@ -573,11 +591,6 @@ def newer_mentions(text: str, version: str) -> list[str]:
         if key > a_key and m.group(0) not in out:
             out.append(m.group(0))
     return out[:4]
-
-
-def version_relevant(text: str, version: str) -> bool:
-    """True if `text` mentions the assessed version or its minor series (e.g. 2026.6)."""
-    return version_match(text, version) != "none"
 
 
 def impact_level(thumbs_up: int, comments: int) -> str:
