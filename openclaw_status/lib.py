@@ -164,6 +164,8 @@ def openrouter_call(
                 "latency_ms": latency,
                 "provider": provider,
                 "finish_reason": finish,
+                # What actually answered: a "~…-latest" slug redirects to a dated model.
+                "served_model": data.get("model") or "",
             },
         }
 
