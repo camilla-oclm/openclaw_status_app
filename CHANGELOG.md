@@ -40,12 +40,16 @@ and this project aims to follow [Semantic Versioning](https://semver.org/spec/v2
   helpers and seven CSS variables.
 
 ### Changed
-- **The reviewer follows DeepSeek's newest Flash model by itself**
-  (`~deepseek/deepseek-flash-latest`, was the fixed `deepseek/deepseek-v4.1-flash`). A new
-  DeepSeek Flash release takes over without a code change; if it fails, the backup reviewer
-  steps in as before. The log and `usage.json` record which model actually answered. Tested on
-  a real payload: 20 of 20 planted mistakes caught, every call finished. A review now costs
-  $0.01–0.04.
+- **DeepSeek writes the assessment and `glm-5.3-flash` reviews it; they traded places.** The
+  writer is now `~deepseek/deepseek-flash-latest`, which moves to each new DeepSeek Flash
+  model without a code change; if one fails, the backup writer steps in as before. On one real
+  payload, three runs of each order published the same verdict, but the new order took 2–3
+  minutes instead of more than 4 and its first drafts were steadier (15 of 15 the same verdict,
+  against 7 of 8). Both models caught 20 of 20 planted mistakes as reviewer. Cost stays at
+  about $0.02 a run.
+- **Longer replies are allowed** (64,000 tokens, was 32,000): one DeepSeek draft came within 7%
+  of the old limit, and a reply that hits it is lost.
+- **The log and `usage.json` record which model actually answered.**
 - **`deploy/provision.sh` can set the site up on a box that serves other sites.** The site's
   Caddy settings now go in their own file, `/etc/caddy/sites/<domain>.caddy`, and the main
   `/etc/caddy/Caddyfile` becomes one line that imports that folder. The script replaces the

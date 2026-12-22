@@ -780,6 +780,13 @@ def append_timeline(version: str, assessment: dict, usage: dict, assessed_at: st
 #  Pipeline steps
 # ═══════════════════════════════════════════════════════════════════════════
 
+def _note_served(verb: str, seat_model: str, result: dict):
+    """Name the model that really answered when the seat is a "~…-latest" alias."""
+    served = (result.get("usage") or {}).get("served_model")
+    if served and served != seat_model:
+        print(f"   {verb} by: {served}")
+
+
 def _step_primary(context: str, deadline: float | None = None) -> dict:
     """Step 1: Primary analyst with model fallback."""
     print(f"\n{'─'*60}")
@@ -824,6 +831,7 @@ def _step_primary(context: str, deadline: float | None = None) -> dict:
     if result["success"]:
         u = result["usage"]
         print(f"   Tokens: {u['tokens_in']}→{u['tokens_out']} | Cost: ${u['cost_usd']:.4f} | Latency: {u['latency_ms']}ms")
+        _note_served("Written", attempts[-1]["model"], result)
         a = result["parsed"]
         if "error" not in a:
             print(f"   Result: {a.get('recommendation','?')} ({a.get('confidence','?')}) — {a.get('headline','?')[:60]}")
@@ -1001,9 +1009,7 @@ def _step_validator(context: str, primary_assessment: dict, deadline: float | No
         if result["success"] and "error" not in result["parsed"]:
             if n:
                 print(f"   ✓ Fallback validator {seat['model']} reviewed")
-            served = (result.get("usage") or {}).get("served_model")
-            if served and served != seat["model"]:
-                print(f"   Reviewed by: {served}")
+            _note_served("Reviewed", seat["model"], result)
             break
         if result["success"]:
             print(f"   ⚠️ Validator reply unusable ({seat['model']}): "
