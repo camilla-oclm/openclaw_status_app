@@ -1617,19 +1617,18 @@ def test_primary_provider_is_an_allowlist_without_pool_fallback():
     is the safety net, not a lottery ticket on another host."""
     pin = config.PRIMARY_PROVIDER
     assert pin["allow_fallbacks"] is False
-    assert pin["order"][0] == "z-ai"
+    # The list belongs to the model in the seat. A "~…-latest" alias still names its
+    # provider before the slash.
+    assert pin["order"][0] == config.PRIMARY_MODEL.lstrip("~").split("/")[0]
     assert all(s == s.lower() and "/" not in s and " " not in s for s in pin["order"]), "slugs, not display names"
 
 
 def test_validator_provider_is_an_allowlist_without_pool_fallback():
-    """2026-09-21: deepseek-v4.1-flash fans out over 22 hosts — the same long tail (Phala,
-    StreamLake, Wafer) — and its predecessor was rejected for this seat twice for wall-clock
-    runaways under default routing. Same contract as the analyst's pin: first-party first,
-    pool fallback OFF, the fallback validator SEAT is the safety net."""
+    """Same contract as the analyst's pin: first-party first, pool fallback OFF, the fallback
+    validator SEAT is the safety net."""
     pin = config.VALIDATOR_PROVIDER
     assert pin["allow_fallbacks"] is False
-    # A "~…-latest" alias still names its provider before the slash.
-    assert pin["order"][0] == config.VALIDATOR_MODEL.lstrip("~").split("/")[0] == "deepseek"
+    assert pin["order"][0] == config.VALIDATOR_MODEL.lstrip("~").split("/")[0]
     assert all(s == s.lower() and "/" not in s and " " not in s for s in pin["order"]), "slugs, not display names"
     assert config.VALIDATOR_FALLBACK_MODELS, "a fail-fast pin needs a seat to fail over to"
 
@@ -1813,6 +1812,22 @@ def test_validator_reply_without_a_verdict_is_never_published_as_agreement(tmp_p
     assert agent.run_assessment_pipeline(raw=_raw_sources())["success"] is True
     assert seats == [config.VALIDATOR_MODEL, config.VALIDATOR_FALLBACK_MODELS[0]["model"]]
     assert json.loads(config.ASSESSMENT_FILE.read_text())["validator_unreviewed"] is True
+
+
+def test_writer_and_reviewer_come_from_different_providers():
+    # An alias can move to any model of its family, so compare providers, not slugs.
+    maker = lambda slug: slug.lstrip("~").split("/")[0]
+    assert maker(config.PRIMARY_MODEL) != maker(config.VALIDATOR_MODEL)
+
+
+def test_the_journal_names_the_writer_behind_a_latest_alias(monkeypatch, capsys):
+    monkeypatch.setattr(config, "PRIMARY_MODEL", "~deepseek/deepseek-flash-latest")
+    monkeypatch.setattr(agent, "openrouter_call", lambda model, *a, **kw: {
+        "success": True, "model": model, "parsed": _valid_assessment(),
+        "usage": {"tokens_in": 1, "tokens_out": 1, "cost_usd": 0.01, "latency_ms": 1,
+                  "served_model": "deepseek/deepseek-v9-flash"}})
+    agent._step_primary("ctx")
+    assert "Written by: deepseek/deepseek-v9-flash" in capsys.readouterr().out
 
 
 def test_the_journal_names_the_model_behind_a_latest_alias(monkeypatch, capsys):

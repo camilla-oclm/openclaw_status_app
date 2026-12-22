@@ -93,7 +93,23 @@ NPM_PACKAGE = "openclaw"
 # reliability history to justify pinning one of its two OpenRouter hosts over the
 # other; revisit if a runaway/degraded-host pattern ever shows up, the same way the
 # deepseek pin was added after the 08-07 provider-lottery incident.
-PRIMARY_MODEL = "z-ai/glm-5.3-flash"
+#
+# 2026-12-22: the seats traded places (owner's call) — DeepSeek's newest Flash model writes,
+# glm-5.3-flash reviews. This is the eval the 08-04 note above asked for: v4.1-flash-1214 is
+# not the flash that failed then. Three full runs of each order on one frozen real payload,
+# plus extra first drafts:
+#   - both orders finished 3/3 and published the same verdict (⚠️, equal to the gate);
+#   - first drafts: DeepSeek 15/15 usable, all ⚠️; glm 8/8 usable, one an unearned ⏸️;
+#   - a run took 111–178 s (6 runs) against 252–276 s, at the same ~$0.02;
+#   - glm as reviewer caught 20/20 planted defects over 4 runs, like DeepSeek in that seat.
+# One DeepSeek draft used 29.9k of the 32k output budget, hence the raise at
+# ASSESSMENT_MAX_TOKENS. "~…-latest" is an OpenRouter alias for the newest model of the
+# family, so the seat follows new releases without a code change — and without a test. Each
+# run therefore logs what actually answered ("Written by: …" in the journal, served_model in
+# usage.json); a new model that fails outright hands over to FALLBACK_MODELS.
+# Pin instead = "deepseek/deepseek-v4.1-flash-1214", the model this was tested on.
+# Rollback = swap PRIMARY_MODEL/VALIDATOR_MODEL and their two *_PROVIDER lists back.
+PRIMARY_MODEL = "~deepseek/deepseek-flash-latest"
 # One shared reasoning config for every role (analyst / validator / fallback). Effort is
 # a parked cost lever — dropping a single role to "medium" means rebinding that role's name.
 _REASONING_HIGH = {"effort": "high", "exclude": False}
@@ -116,9 +132,11 @@ PRIMARY_REASONING = _REASONING_HIGH
 # probed live 2026-09-10) and every analyst call lands on the fallback seat — so
 # re-check that listing when editing; a run cost settling at ~2× the usual is the tell.
 # Rollback = None (default routing).
-# Not shared with the other seats — different pools; the validator carries its own
-# allowlist (VALIDATOR_PROVIDER), the two fallback seats use default routing.
-PRIMARY_PROVIDER = {"order": ["z-ai", "nextbit", "novita"], "allow_fallbacks": False}
+# Each list belongs to its MODEL, not its seat: this is DeepSeek's (first-party served every
+# call in the 09-21 and 12-22 tests), VALIDATOR_PROVIDER is glm's, the list the 09-09 log
+# above produced. If the seats move, the lists move with them. The two fallback seats use
+# default routing.
+PRIMARY_PROVIDER = {"order": ["deepseek", "fireworks", "novita"], "allow_fallbacks": False}
 # Independent reviewer — deliberately a *different* model from the analyst, so it
 # catches the primary's blind spots instead of rubber-stamping its own reasoning.
 # Seat history: qwen/qwen3.7-plus → upstage/solar-pro4 (2026-09-02, equal catch-rate at
@@ -131,26 +149,14 @@ PRIMARY_PROVIDER = {"order": ["z-ai", "nextbit", "novita"], "allow_fallbacks": F
 # raised no material flag on a corrected sample, and finished 16/16 calls in 16–59 s
 # (median 36 s) at ~$0.005/call. It reasons, so the validator call gets the wide token
 # budget too (see _step_validator) or its JSON would truncate like the analyst's did.
-# → "~deepseek/deepseek-flash-latest" (2026-12-22, owner's call): OpenRouter redirects it to
-# DeepSeek's newest Flash model, so the seat follows new releases without a code change. The
-# 09-10 snapshot had lost its first-party host and returned an empty reply in 1 of 2 tries.
-# Same seeded-defect test on that day's real payload: the alias (then v4.1-flash-1214, served
-# by DeepSeek) caught 20/20 planted defects over 4 runs and finished 7/7 calls in 40–135 s,
-# at $0.01–0.04 each. The model can change without a test, so each review logs what actually
-# answered ("Reviewed by: …" in the journal, served_model in usage.json); a new model that
-# fails outright hands over to VALIDATOR_FALLBACK_MODELS. The analyst seat stays pinned: the
-# same kind of alias failed there (see the 2026-08-04 note above).
-# Rollback = "deepseek/deepseek-v4.1-flash-1214", the model this was tested on.
-VALIDATOR_MODEL = "~deepseek/deepseek-flash-latest"
+# → z-ai/glm-5.3-flash (2026-12-22), when the two seats traded places: see PRIMARY_MODEL.
+VALIDATOR_MODEL = "z-ai/glm-5.3-flash"
 VALIDATOR_REASONING = _REASONING_HIGH
-# Provider allowlist for the validator's own call, same shape and reasoning as
-# PRIMARY_PROVIDER: this model fans out over 22 hosts, among them the long-tail hosts
-# behind the analyst's 09-08/09 trickling and empty replies (Phala, StreamLake, Wafer), and
-# its predecessor deepseek-v4-flash was rejected for this seat twice on 09-02 for
-# wall-clock runaways under default routing. First-party served every A/B call; the other
-# two slugs were probed live. With OpenRouter's pool fallback off, a call these hosts can't
-# serve fails fast and VALIDATOR_FALLBACK_MODELS takes the review. None = default routing.
-VALIDATOR_PROVIDER = {"order": ["deepseek", "fireworks", "novita"], "allow_fallbacks": False}
+# Provider allowlist for the validator's own call: glm's clean hosts, first-party first (see
+# PRIMARY_PROVIDER for how the list came about). With OpenRouter's pool fallback off, a call
+# these hosts can't serve fails fast and VALIDATOR_FALLBACK_MODELS takes the review.
+# None = default routing.
+VALIDATOR_PROVIDER = {"order": ["z-ai", "nextbit", "novita"], "allow_fallbacks": False}
 # Second reviewer, tried in order when the validator's call fails or its reply is unusable.
 # Until 2026-09-21 the seat had no fallback, so one bad validator call published the
 # analyst's read UNREVIEWED. qwen3.7-plus held the seat in production until 09-02 and went
@@ -164,7 +170,7 @@ VALIDATOR_FALLBACK_MODELS = [
 ]
 
 # Fallback (used if the primary fails). minimax-m3 is a third distinct provider —
-# different from both the analyst (z-ai) and the deepseek validator — so a primary
+# different from both the analyst (deepseek) and the validator (z-ai) — so a primary
 # outage neither sinks the run nor collapses analyst+validator onto the same model.
 # IDs are real OpenRouter slugs (provider/model) — a wrong slug returns HTTP 400
 # and burns a retry, so keep them in sync with https://openrouter.ai/api/v1/models.
@@ -192,17 +198,14 @@ MONTHLY_COST_LIMIT = 10.0    # USD
 # (~4–6k reasoning burn), but the V4 Pro GA weights (0813) think 16k+ on this
 # workload: on 2026-08-13 the analyst burned the entire 16k budget on reasoning
 # and returned zero content, and minimax truncated mid-JSON at the same cap.
-# 32k was sized for the 0813-era deepseek reasoning burn (2× its observed 16k+
-# burn) — kept unchanged for the 2026-08-27 glm-5.3-flash seat, where it's a
-# generous ceiling rather than a tight one: eval runs used 3.7k-7.7k tokens_out
-# (18-24% of the cap), so there's no starvation risk to size against. Still far
-# under every seat's output ceiling (glm-5.3-flash 131k, minimax 512k,
-# deepseek-v4.1-flash 384k) and worth < $0.03/call at every seat's current prices.
-# Time is the real cost of a bigger cap — see PIPELINE_BUDGET_S, sized with it
-# (that sizing, too, is now a ceiling with headroom, not a requirement). The
+# 32k covered that burn twice over until the 2026-12-22 seat swap: DeepSeek's v4.1 flash
+# used 11k–30k tokens per draft (29.9k at worst), so the cap is again ~2× the longest reply
+# seen. Far under every seat's output ceiling (deepseek 393k, minimax and qwen 131k+, glm
+# 128k+) and worth < $0.05/call. Time is the real cost of a bigger cap — LLM_CALL_CAP_S
+# still ends any single call at 600 s; see PIPELINE_BUDGET_S. The
 # validator reasons too, so _step_validator passes it this same budget (its
 # JSON would otherwise truncate behind the reasoning tokens).
-ASSESSMENT_MAX_TOKENS = 32000
+ASSESSMENT_MAX_TOKENS = 64000
 
 # Cooperative wall-clock budget for the COLLECT phase (PipelineTimer, checked between
 # fetches). Collection is normally seconds, but the issue scout now runs ~11 searches each
