@@ -178,15 +178,24 @@ def _self_canonicalize(path: Path, version: str) -> None:
 
 
 # The page links its own files relatively ("fonts/…", "latest.json"), so it also works opened
-# from disk. One folder down, in archive/, those links need a "../".
-_RELATIVE_FILE = re.compile(r'(href="|url\()(?=(?:fonts/|latest\.json|llms(?:-full)?\.txt))')
+# from disk. One folder down, in archive/, those links need a "../". The last alternative is
+# the link to another snapshot as page scripts built before 2026-12-22 wrote it; newer ones
+# add the "../" themselves (web-src/lib/fmt.js siteRoot). Those older scripts also run
+# fetch(`latest.json`), which must keep failing here: it would swap today's verdict into the
+# old page.
+_RELATIVE_FILE = re.compile(
+    r'(?:href="|url\()(?=(?:fonts/|latest\.json|llms(?:-full)?\.txt))|`(?=archive/\$\{)')
 
 
 def _reroot_relative_links(path: Path) -> None:
-    """Point a snapshot's relative links at the site root. The links the client draws handle
-    this themselves (web-src/lib/fmt.js siteRoot)."""
+    """Point a snapshot's relative links at the site root. Safe to repeat: a repaired page is
+    left alone. The file keeps its mtime, which _prune_archive orders by."""
     html = path.read_text(encoding="utf-8")
-    path.write_text(_RELATIVE_FILE.sub(r"\1../", html), encoding="utf-8")
+    fixed = _RELATIVE_FILE.sub(r"\g<0>../", html)
+    if fixed != html:
+        st = path.stat()
+        path.write_text(fixed, encoding="utf-8")
+        os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
 def _backup_existing(output_path: str, new_version: str = "") -> str | None:
@@ -224,6 +233,9 @@ def _backup_existing(output_path: str, new_version: str = "") -> str | None:
         _self_canonicalize(dest, version)
     _make_world_readable(dest)
     _prune_archive()
+    # Snapshots taken before 2026-12-22 still have the unrepaired links.
+    for snap in config.ARCHIVE_DIR.glob("*.html"):
+        _reroot_relative_links(snap)
     print(f"  📚 Archived previous page → {dest}")
     return version
 

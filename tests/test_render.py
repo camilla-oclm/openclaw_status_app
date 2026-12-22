@@ -1050,6 +1050,32 @@ def test_archived_snapshot_reaches_the_sites_own_files(tmp_path, monkeypatch):
     assert _parse_injected_json(snap)["headline"] == 'see href="latest.json"'   # data untouched
 
 
+def test_older_snapshots_get_their_links_repaired(tmp_path, monkeypatch):
+    # Pages archived before 2026-12-22: no fonts, and dead links to the site's files and to
+    # the other snapshots.
+    arch = tmp_path / "archive"
+    arch.mkdir()
+    monkeypatch.setattr(config, "ARCHIVE_DIR", arch)
+    old = arch / "1.7.html"
+    old.write_text('<link href="fonts/A.woff2"><a href="latest.json">'
+                   '<script>Q(n,`href`,`archive/${e}.html`);fetch(`latest.json`)</script>')
+    os.utime(old, (1000, 1000))
+    out = tmp_path / "index.html"
+    for _ in range(2):                                              # a second pass changes nothing
+        out.write_text(_page("1.9"))
+        render._backup_existing(str(out), new_version="2.0")
+        assert old.read_text() == (
+            '<link href="../fonts/A.woff2"><a href="../latest.json">'
+            # The fetch stays as it was: it would load today's verdict into the old page.
+            '<script>Q(n,`href`,`../archive/${e}.html`);fetch(`latest.json`)</script>')
+        assert old.stat().st_mtime == 1000                          # still pruned by its real age
+
+
+def test_the_current_page_script_builds_its_own_archive_links():
+    # siteRoot() adds the "../" at view time; the snapshot repair must not add a second one.
+    assert "`archive/${" not in config.TEMPLATE_FILE.read_text(encoding="utf-8")
+
+
 def test_timeline_from_history_maps_fields():
     h = {"version": "2.0", "assessed_at": "2026-06-14T00:00:00+00:00", "recommendation": "⏸️",
          "confidence": "high", "issues": 10, "regressions": 7, "high": 6, "cost_usd": 0.05}
